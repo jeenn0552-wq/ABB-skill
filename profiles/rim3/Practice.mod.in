@@ -1,0 +1,37 @@
+MODULE RimPractice
+    ! IRB1200-5/0.9 Type B, offline training only. Units mm, kg.
+    PERS tooldata tGrip:=[TRUE,[[0,0,145],[1,0,0,0]],[0.65,[0,0,65],[1,0,0,0],0,0,0]];
+    CONST jointtarget jHome:=[[0,12,14,0,64,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pFirst:=[[@FIRST@,-390,185],[0,0,1,0],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pFeed:=[[545,180,185],[0,0,1,0],[0,0,0,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST num pitchX:=@PITCH@;
+    CONST num liftZ:=@LIFT@;
+    VAR num completed:=0;
+
+    PROC InitCell()
+        Reset doConveyor;
+        Reset doSort1;
+        Reset doSort2;
+        Reset doSort3;
+        Reset doGrip;
+        Set doResetCell;
+        WaitTime 0.25;
+        Reset doResetCell;
+        WaitDI diGripClose,1\MaxTime:=3;
+        completed:=0;
+    ENDPROC
+
+    PROC main()
+        InitCell;
+        TPWrite "Ready: edit StudentTask";
+        StudentTask;
+    ENDPROC
+
+    PROC StudentTask()
+        ! 1. Move above pFirst with tGrip.
+        ! 2. Pick one rim and verify diGripOK.
+        ! 3. Place it at pFeed and retract.
+        ! 4. Run the belt, wait for a sensor and push.
+        ! 5. Use Offs and FOR for all three rims.
+    ENDPROC
+ENDMODULE

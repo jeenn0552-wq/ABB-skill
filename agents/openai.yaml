@@ -1,0 +1,4 @@
+interface:
+  display_name: "ABB 练习站制作与打包 V2.1.1"
+  short_description: "制作并验证 IRB1200 轮毂分拣和双托盘搬运离线练习包，检测弹窗并提醒用户处理"
+  default_prompt: "使用 $abb-practice-station 制作一个 ABB 离线练习站，分开打包学生题与参考答案，并报告实际验收结果。"

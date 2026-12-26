@@ -1,0 +1,195 @@
+using System;
+using ABB.Robotics.RobotStudio.Stations;
+using ABB.Robotics.Math;
+
+namespace RimTraining
+{
+    public class Logic : SmartComponentCodeBehind
+    {
+        sealed class Cell
+        {
+            public GraphicComponent[] wheel = new GraphicComponent[3], gate = new GraphicComponent[3], jaw = new GraphicComponent[3];
+            public GraphicComponent[, ] rod = new GraphicComponent[3, 4];
+            public int held = -1, transport = -1, channel = -1;
+            public double beltY, push, stroke;
+            public bool reset, gripped, done, returning;
+            public Matrix4 offset;
+        }
+
+        static Matrix4 M(double x, double y, double z)
+        {
+            return new Matrix4(new Vector3(x, y, z));
+        }
+
+        static bool Is(SmartComponent c, string n)
+        {
+            return Convert.ToInt32(c.IOSignals[n].Value) != 0;
+        }
+
+        static void Set(SmartComponent c, string n, bool b)
+        {
+            if (Is(c, n) != b)
+                c.IOSignals[n].Value = b ? 1 : 0;
+        }
+
+        static void Ram(Cell f, int i, double x)
+        {
+            double y = .390 + .210 * i;
+            f.gate[i].Transform.Matrix = M(.451 + x, y, .185);
+            for (int k = 0; k < 4; k++)
+                f.rod[i, k].Transform.Matrix = M(.403 + x * (k + 1) / 4, y, .185);
+        }
+
+        static void Fingers(Cell f)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double a = i * 2 * Math.PI / 3, r = .008 + .0046 * f.stroke;
+                f.jaw[i].Transform.Matrix = new Matrix4(new Vector3(r * Math.Cos(a), r * Math.Sin(a), 0), new Vector3(0, 0, a));
+            }
+        }
+
+        static Cell Init(SmartComponent c)
+        {
+            var s = (Station)c.ContainingProject;
+            var f = new Cell();
+            for (int i = 0; i < 3; i++)
+            {
+                f.wheel[i] = s.GraphicComponents["Rim_" + (i + 1)];
+                f.jaw[i] = c.GraphicComponents["Jaw_" + i];
+                f.gate[i] = s.GraphicComponents["Gate_" + i];
+                for (int k = 0; k < 4; k++)
+                    f.rod[i, k] = s.GraphicComponents["Rod_" + i + "_" + k];
+                f.wheel[i].Transform.Matrix = M((@FIRST@ + @PITCH@ * i) / 1000.0, -.390, .185);
+                Ram(f, i, 0);
+                Set(c, "diSensor" + (i + 1), false);
+            }
+
+            Fingers(f);
+            Set(c, "diSorted", false);
+            Set(c, "diGripOK", false);
+            Set(c, "diGripOpen", false);
+            Set(c, "diGripClose", true);
+            Set(c, "diReady", true);
+            c.StateCache["cell"] = f;
+            return f;
+        }
+
+        public override void OnInitialize(SmartComponent c)
+        {
+            c.StateCache["init"] = true;
+        }
+
+        public override SimulationActorState QuerySimulationState(SmartComponent c)
+        {
+            return SimulationActorState.Passive;
+        }
+
+        public override void OnSimulationStart(SmartComponent c)
+        {
+            Init(c);
+        }
+
+        public override void OnSimulationStep(SmartComponent c, double now, double last)
+        {
+            double dt = now - last;
+            dt /= 1000;
+            if (dt <= 0)
+                return;
+            var f = c.StateCache.ContainsKey("cell") ? (Cell)c.StateCache["cell"] : Init(c);
+            bool reset = Is(c, "doResetCell");
+            if (reset && !f.reset)
+                f = Init(c);
+            f.reset = reset;
+            if (reset)
+                return;
+            bool grip = Is(c, "doGrip");
+            double old = f.stroke;
+            f.stroke = Math.Min(1, Math.Max(0, old + (grip ? 1 : -1) * dt * 7));
+            if (old != f.stroke)
+                Fingers(f);
+            var tcp = c.Transform.GlobalMatrix * M(0, 0, .145);
+            if (!f.gripped && f.stroke >= 1)
+            {
+                f.gripped = true;
+                for (int i = 0; i < 3; i++)
+                {
+                    var w = f.wheel[i].Transform.GlobalMatrix;
+                    if (i != f.transport && tcp.Translation.Distance(w.Translation) < .003 && tcp.z.z < -.998)
+                    {
+                        f.held = i;
+                        var inv = tcp;
+                        inv.InvertRigid();
+                        f.offset = inv * w;
+                        break;
+                    }
+                }
+            }
+
+            if (f.held >= 0)
+                f.wheel[f.held].Transform.GlobalMatrix = tcp * f.offset;
+            if (f.gripped && f.stroke <= 0)
+            {
+                f.gripped = false;
+                if (f.held >= 0 && f.transport < 0 && tcp.Translation.Distance(new Vector3(.545, .180, .185)) < .007)
+                {
+                    f.transport = f.held;
+                    f.beltY = .180;
+                    f.done = false;
+                }
+
+                f.held = -1;
+            }
+
+            Set(c, "diGripOK", f.held >= 0);
+            Set(c, "diGripOpen", f.stroke >= 1);
+            Set(c, "diGripClose", f.stroke <= 0);
+            if (f.transport >= 0)
+            {
+                if (f.channel < 0 && Is(c, "doConveyor"))
+                    f.beltY = Math.Min(.862, f.beltY + dt * .32);
+                for (int i = 0; i < 3; i++)
+                {
+                    double target = .390 + .210 * i;
+                    if (f.channel < 0 && Math.Abs(target - f.beltY) < .018 && Is(c, "doSort" + (i + 1)))
+                    {
+                        f.channel = i;
+                        f.beltY = target;
+                    }
+                }
+
+                double dx = 0;
+                if (f.channel >= 0)
+                {
+                    f.push = Math.Min(.2855, f.push + dt * .46);
+                    Ram(f, f.channel, f.push);
+                    dx = Math.Max(0, f.push - .0255);
+                }
+
+                f.wheel[f.transport].Transform.Matrix = M(.545 + dx, f.beltY, .185);
+                if (f.push >= .2855)
+                {
+                    f.returning = true;
+                    f.transport = -1;
+                }
+            }
+
+            if (f.returning)
+            {
+                f.push = Math.Max(0, f.push - dt * .58);
+                Ram(f, f.channel, f.push);
+                if (f.push <= 0)
+                {
+                    f.channel = -1;
+                    f.returning = false;
+                    f.done = true;
+                }
+            }
+
+            for (int i = 0; i < 3; i++)
+                Set(c, "diSensor" + (i + 1), f.transport >= 0 && Math.Abs(f.beltY - (.390 + .21 * i)) < .018);
+            Set(c, "diSorted", f.done);
+            Set(c, "diReady", f.transport < 0 && !f.returning);
+        }
+    }
+}

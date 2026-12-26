@@ -1,0 +1,172 @@
+using System;
+using System.Drawing;
+using ABB.Robotics.Math;
+using ABB.Robotics.RobotStudio.Stations;
+using Math = System.Math;
+
+// All dimensions below are in mm. M() converts mm to RobotStudio SDK metres.
+public static class PalletModel
+{
+    public const double TcpZ = @TCPZ@;
+    public const double TrayTopZ = 120.0;
+    public const double BlockH = 40.0;
+    public const double BlockTopZ = TrayTopZ + BlockH; // 160 mm
+    public const double PadX = @PADX@;
+    public const double PadY = @PADY@;
+    public const double PitchX = @PITCHX@;
+    public const double PitchY = @PITCHY@;
+    public const double LiftZ = @LIFT@;
+
+    public static readonly double[,] SrcOrigin = { { 340.0, -420.0, TrayTopZ } };
+    public static readonly double[,] DstOrigin = { { 340.0, 160.0, TrayTopZ } };
+
+    static readonly int[] BlockColors =
+    {
+        0xE53935, // Block_1 red
+        0x1E88E5, // Block_2 blue
+        0x43A047, // Block_3 green
+        0xFB8C00  // Block_4 orange
+    };
+
+    const int steel = 0xADC1CF, dark = 0x223240, black = 0x101C28, al = 0xDCE3E6,
+              cyan = 0x12B7B2, amber = 0xFFB21A, navy = 0x295171, white = 0xF2F5F7,
+              axisX = 0xE53935, axisY = 0x2E7D32, tableTop = 0x8096A8;
+
+    static Matrix4 M(double x, double y, double z, double rz = 0)
+    {
+        return new Matrix4(new Vector3(x / 1000.0, y / 1000.0, z / 1000.0), new Vector3(0, 0, rz));
+    }
+
+    static Part P(string name, double x = 0, double y = 0, double z = 0)
+    {
+        var p = new Part { Name = name };
+        p.Transform.Matrix = M(x, y, z);
+        return p;
+    }
+
+    static void AddBody(Part p, Body b, int col)
+    {
+        p.Bodies.Add(b);
+        b.Color = Color.FromArgb(255, (col >> 16) & 255, (col >> 8) & 255, col & 255);
+    }
+
+    static void Box(Part p, double x, double y, double z, double w, double l, double h, int col)
+    {
+        AddBody(p, Body.CreateSolidBox(M(x - w / 2.0, y - l / 2.0, z), new Vector3(w / 1000.0, l / 1000.0, h / 1000.0)), col);
+    }
+
+    static void Cyl(Part p, double x, double y, double z, double r, double h, int col, double hole = 0)
+    {
+        var b = Body.CreateSolidCylinder(M(x, y, z), r / 1000.0, h / 1000.0);
+        if (hole > 0)
+            b = b.Cut2(Body.CreateSolidCylinder(M(x, y, z - 1.0), hole / 1000.0, (h + 2.0) / 1000.0))[0];
+        AddBody(p, b, col);
+    }
+
+    static Part BuildTable()
+    {
+        var p = P("Table");
+        // Drop table top 1 mm below Z=0 so the robot baseplate resting at Z=0 avoids coplanar collision.
+        Box(p, 300, 0, -41, 1100, 1300, 40, tableTop);
+        Box(p, 300, 0, -47, 1106, 1306, 6, cyan);
+        Box(p, 300, 0, -97, 1080, 1280, 50, dark);
+        foreach (double x in new[] { -210.0, 810.0 })
+            foreach (double y in new[] { -610.0, 610.0 })
+                Cyl(p, x, y, -1, 7, 2, steel);
+        return p;
+    }
+
+    static Part BuildTray(string name, double ox, double oy, int trimColor)
+    {
+        var p = P(name, ox, oy, TrayTopZ);
+
+        foreach (double lx in new[] { 24.0, 236.0 })
+            foreach (double ly in new[] { 24.0, 236.0 })
+            {
+                Cyl(p, lx, ly, -TrayTopZ - 1, 17, 6, black);
+                Box(p, lx, ly, -TrayTopZ + 5, 24, 24, TrayTopZ - 31, steel);
+            }
+
+        Box(p, 130, 130, -26, 260, 260, 20, navy);
+        Box(p, 130, 130, -6, 260, 260, 6, al);
+        Box(p, 130, 0, -22, 260, 3, 10, trimColor);
+
+        Cyl(p, 0, 0, 0, 6, 3, white);
+        Box(p, 24, 0, 0, 40, 4, 2, axisX);
+        Box(p, 0, 24, 0, 4, 40, 2, axisY);
+
+        for (int row = 0; row < 2; row++)
+        {
+            for (int col = 0; col < 2; col++)
+            {
+                double cx = PadX + col * PitchX;
+                double cy = PadY + row * PitchY;
+                Box(p, cx, cy, 0, 86, 86, 0.5, dark);
+                Box(p, cx, cy - 46, 0, 96, 4, 12, steel);
+                Box(p, cx, cy + 46, 0, 96, 4, 12, steel);
+                Box(p, cx - 46, cy, 0, 4, 92, 12, steel);
+                Box(p, cx + 46, cy, 0, 4, 92, 12, steel);
+                Box(p, cx, cy - 46, 12, 60, 4, 1.5, trimColor);
+            }
+        }
+        return p;
+    }
+
+    static Part BuildBlock(int index, double wx, double wy)
+    {
+        var p = P("Block_" + (index + 1), wx, wy, BlockTopZ);
+        int col = BlockColors[index];
+        Box(p, 0, 0, -BlockH, 80, 80, BlockH - 3, col);
+        Box(p, 0, 0, -3, 76, 76, 3, col);
+        Box(p, 0, 0, -BlockH, 80.6, 80.6, 3, dark);
+        Cyl(p, 0, 0, 0, 23, 0.8, white, 18);
+        for (int k = 0; k <= index; k++)
+        {
+            double dx = -28.0 + k * 11.0;
+            Cyl(p, dx, -30.0, 0, 3.2, 1.0, white);
+        }
+        return p;
+    }
+
+    static void BuildVacTool(SmartComponent sc)
+    {
+        double stemEnd = TcpZ - 55.0;
+        double cupStart = TcpZ - 20.0;
+        var p = P("VacCup");
+        Cyl(p, 0, 0, 0, 34, 10, dark);
+        Cyl(p, 0, 0, 10, 31, 8, al);
+        Cyl(p, 0, 0, 18, 20, Math.Max(12.0, stemEnd - 18.0), navy);
+        Cyl(p, 0, 0, 28, 21, 5, cyan);
+        Box(p, 24, 0, 30, 18, 18, 26, dark);
+        Cyl(p, 33, 0, 43, 5, 2, axisX);
+        Cyl(p, 0, 0, stemEnd, 11, cupStart - stemEnd, steel);
+        Cyl(p, 0, 0, cupStart - 12.0, 16, 6, black);
+        Cyl(p, 0, 0, cupStart, 16, 6, dark);
+        Cyl(p, 0, 0, cupStart + 6.0, 20, 6, cyan);
+        Cyl(p, 0, 0, cupStart + 12.0, 22, 8, black, 15);
+        sc.GraphicComponents.Add(p);
+
+        var ring = P("Vac_Ring");
+        Cyl(ring, 0, 0, cupStart - 6.0, 19, 5, amber, 12);
+        sc.GraphicComponents.Add(ring);
+    }
+
+    public static void Add(Station s, SmartComponent vac)
+    {
+        BuildVacTool(vac);
+        s.GraphicComponents.Add(BuildTable());
+        s.GraphicComponents.Add(BuildTray("Tray_Src", SrcOrigin[0, 0], SrcOrigin[0, 1], amber));
+        s.GraphicComponents.Add(BuildTray("Tray_Dst", DstOrigin[0, 0], DstOrigin[0, 1], cyan));
+
+        for (int row = 0; row < 2; row++)
+        {
+            for (int col = 0; col < 2; col++)
+            {
+                int i = row * 2 + col;
+                double wx = SrcOrigin[0, 0] + PadX + col * PitchX;
+                double wy = SrcOrigin[0, 1] + PadY + row * PitchY;
+                s.GraphicComponents.Add(BuildBlock(i, wx, wy));
+            }
+        }
+    }
+}

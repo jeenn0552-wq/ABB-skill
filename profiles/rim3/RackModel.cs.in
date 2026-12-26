@@ -1,0 +1,285 @@
+using System;
+using System.Drawing;
+using ABB.Robotics.Math;
+using ABB.Robotics.RobotStudio.Stations;
+using Math = System.Math;
+
+// All dimensions below are in mm. M converts to the SDK's metres.
+public static class RackModel
+{
+    public const double Pitch = @PITCH@, FirstX = @FIRST@, Lift = @LIFT@;
+    const int steel = 0xADC1CF, dark = 0x233443, black = 0x101C28, al = 0xDCE3E6, cyan = 0x12B7B2, amber = 0xFFB21A, navy = 0x295171, white = 0xECF2F5;
+    static int[] colors =
+    {
+        0xED3541,
+        0x1676EF,
+        0xC0CAD7
+    };
+    static Matrix4 M(double x, double y, double z, double a = 0)
+    {
+        return new Matrix4(new Vector3(x / 1000, y / 1000, z / 1000), new Vector3(0, 0, a));
+    }
+
+    static Part P(string n, double x = 0, double y = 0, double z = 0)
+    {
+        var p = new Part
+        {
+            Name = n
+        };
+        p.Transform.Matrix = M(x, y, z);
+        return p;
+    }
+
+    static void A(Part p, Body b, int col)
+    {
+        p.Bodies.Add(b);
+        b.Color = Color.FromArgb(255, col >> 16, (col >> 8) & 255, col & 255);
+    }
+
+    static void B(Part p, double x, double y, double z, double w, double l, double h, int col, double a = 0)
+    {
+        A(p, Body.CreateSolidBox(M(x, y, z, a) * M(-w / 2, -l / 2, 0), new Vector3(w / 1000, l / 1000, h / 1000)), col);
+    }
+
+    static void D(Part p, double x, double y, double z, double r, double h, int c, double hole = 0)
+    {
+        var b = Body.CreateSolidCylinder(M(x, y, z), r / 1000, h / 1000);
+        if (hole > 0)
+            b = b.Cut2(Body.CreateSolidCylinder(M(x, y, z - 1), hole / 1000, (h + 2) / 1000))[0];
+        A(p, b, c);
+    }
+
+    static void Foot(Part p, double x, double y, double h)
+    {
+        D(p, x, y, -1, 21, 8, black);
+        B(p, x, y, 7, 30, 30, h - 7, steel);
+        B(p, x + 15.1, y, 9, 1, 5, h - 10, dark);
+        B(p, x, y - 15.1, 9, 5, 1, h - 10, dark);
+    }
+
+    static Part Wheel(int i)
+    {
+        var p = P("Rim_" + (i + 1), FirstX + i * Pitch, -390, 185);
+        int c = colors[i];
+        D(p, 0, 0, -20, 61, 4, al, 52);
+        D(p, 0, 0, -16, 59, 32, c, 52);
+        D(p, 0, 0, 16, 61, 4, al, 52);
+        D(p, 0, 0, 19.5, 58, 1, c, 54);
+        D(p, 0, 0, -18, 26, 37, c, 17);
+        D(p, 0, 0, 19, 22, 1, al, 17);
+        for (int k = 0; k < 6; k++)
+        {
+            double a = k * Math.PI / 3, x = Math.Cos(a), y = Math.Sin(a);
+            B(p, x * 38, y * 38, 3, 31, 13, 12, c, a + .14);
+            B(p, x * 39, y * 39, 15, 28, 5, 1.6, al, a + .14);
+            D(p, x * 23.2, y * 23.2, 19, 2.1, 1.4, black);
+        }
+
+        return p;
+    }
+
+    static void Tool(SmartComponent sc)
+    {
+        var p = P("Mandrel_145");
+        D(p, 0, 0, 0, 36, 10, dark);
+        D(p, 0, 0, 10, 34, 6, al);
+        D(p, 0, 0, 16, 23, 42, steel);
+        D(p, 0, 0, 24, 24, 5, cyan);
+        D(p, 0, 0, 58, 34, 8, black);
+        D(p, 0, 0, 66, 32, 34, navy);
+        D(p, 0, 0, 100, 32, 6, cyan);
+        D(p, 0, 0, 106, 33, 9, dark);
+        D(p, 0, 0, 115, 22, 4, steel);
+        for (int i = 0; i < 3; i++)
+        {
+            double a = i * 2 * Math.PI / 3;
+            D(p, 28 * Math.Cos(a), 28 * Math.Sin(a), 115, 2.5, 2, al);
+            var j = P("Jaw_" + i);
+            B(j, 0, 0, 119, 9, 7, 14, al);
+            B(j, 0, 0, 133, 7, 7, 25, black);
+            B(j, 3.5, 0, 137, 1, 6, 18, amber);
+            j.Transform.Matrix = M(8 * Math.Cos(a), 8 * Math.Sin(a), 0, a);
+            sc.GraphicComponents.Add(j);
+        }
+
+        sc.GraphicComponents.Add(p);
+    }
+
+    static Part Shelf()
+    {
+        var p = P("Rack_3_Open");
+        foreach (double x in new[]
+        {
+            190,
+            670
+        }
+
+        )
+            foreach (double y in new[]
+            {
+                -447,
+                -333
+            }
+
+            )
+                Foot(p, x, y, 125);
+        B(p, 430, -390, 125, 550, 178, 25, navy);
+        B(p, 430, -390, 150, 550, 178, 8, al);
+        B(p, 430, -479, 131, 540, 2, 4, cyan);
+        for (int i = 0; i < 3; i++)
+        {
+            double x = FirstX + i * Pitch;
+            D(p, x, -390, 158, 74, 4, dark);
+            D(p, x, -390, 162, 66, 2, steel);
+            D(p, x, -390, 164, 61, 1, black);
+            for (int k = 0; k < 3; k++)
+            {
+                double a = k * Math.PI * 2 / 3;
+                D(p, x + 68 * Math.Cos(a), -390 + 68 * Math.Sin(a), 162, 4, 13, amber);
+            }
+
+            B(p, x, -470, 158, 68, 10, 2, colors[i]);
+            for (int j = 0; j <= i; j++)
+                B(p, x + (j - i * .5) * 12, -479.8, 139, 6, 2, 7, white);
+        }
+
+        return p;
+    }
+
+    static Part Conveyor()
+    {
+        var p = P("Sort_3_Lanes");
+        foreach (double x in new[]
+        {
+            476,
+            615
+        }
+
+        )
+            foreach (double y in new[]
+            {
+                125,
+                895
+            }
+
+            )
+                Foot(p, x, y, 112);
+        B(p, 545, 510, 112, 178, 840, 44, navy);
+        B(p, 545, 510, 156, 155, 836, 9, 0x304354);
+        foreach (double x in new[]
+        {
+            461,
+            629
+        }
+
+        )
+        {
+            B(p, x, 510, 153, 12, 841, 11, al);
+            B(p, x, 510, 164, 4, 834, 1, amber);
+        }
+
+        for (int j = 0; j < 10; j++)
+            foreach (double x in new[]
+            {
+                481,
+                609
+            }
+
+            )
+                B(p, x, 137 + 81 * j, 165, 4, 24, .2, steel);
+        D(p, 545, 180, 165, 67, .3, cyan, 64);
+        for (int i = 0; i < 3; i++)
+        {
+            int y = 390 + 210 * i;
+            Foot(p, 872, y, 119);
+            Foot(p, 340, y, 132);
+            B(p, 340, y, 132, 209, 90, 22, navy);
+            B(p, 325, y, 154, 173, 66, 13, steel);
+            B(p, 329, y, 167, 142, 36, 23, navy);
+            B(p, 398, y, 166, 12, 48, 25, al);
+            B(p, 768, y, 119, 264, 166, 31, dark);
+            B(p, 768, y, 150, 264, 166, 13, steel);
+            B(p, 768, y, 163, 264, 142, 2, 0x577288);
+            foreach (int side in new[]
+            {
+                -1,
+                1
+            }
+
+            )
+            {
+                B(p, 768, y + side * 77, 163, 264, 11, 21, al);
+                B(p, 768, y + side * 77, 184, 260, 8, 2, colors[i]);
+            }
+
+            B(p, 893, y, 163, 13, 166, 26, dark);
+            B(p, 893, y, 189, 13, 158, 3, colors[i]);
+            B(p, 901, y, 125, 3, 138, 26, colors[i]);
+            for (int j = 0; j <= i; j++)
+                B(p, 903, y + (j - i * .5) * 16, 130, 2, 8, 15, black);
+            D(p, 805, y, 165, 65, .3, colors[i], 62);
+            B(p, 453, y + 76, 152, 19, 13, 34, black);
+            D(p, 453, y + 76, 186, 4, 2, cyan);
+        }
+
+        return p;
+    }
+
+    static Part Push(int i)
+    {
+        var p = P("Gate_" + i, 451, 390 + 210 * i, 185);
+        B(p, 0, 0, -16, 10, 76, 31, amber);
+        B(p, 6, 0, -11, 3, 66, 22, black);
+        B(p, -26, 0, -7, 42, 15, 14, steel);
+        return p;
+    }
+
+    static Part Base()
+    {
+        var p = P("Table");
+        B(p, 318, 210, -72, 1260, 1510, 50, dark);
+        B(p, 318, 210, -47, 1260, 1510, 5, cyan);
+        B(p, 318, 210, -42, 1260, 1510, 41, 0x8398AA);
+        foreach (int x in new[]
+        {
+            -290,
+            926
+        }
+
+        )
+            foreach (int y in new[]
+            {
+                -523,
+                943
+            }
+
+            )
+            {
+                D(p, x, y, -1, 8, 3, steel);
+                D(p, x, y, 2, 4, 1, dark);
+            }
+
+        return p;
+    }
+
+    public static void Add(Station s, SmartComponent sc)
+    {
+        Tool(sc);
+        s.GraphicComponents.Add(Base());
+        s.GraphicComponents.Add(Shelf());
+        s.GraphicComponents.Add(Conveyor());
+        for (int i = 0; i < 3; i++)
+        {
+            s.GraphicComponents.Add(Push(i));
+            s.GraphicComponents.Add(Wheel(i));
+        }
+
+        for (int i = 0; i < 3; i++)
+            for (int k = 0; k < 4; k++)
+            {
+                var p = P("Rod_" + i + "_" + k, 403, 390 + 210 * i, 185);
+                B(p, -39, 0, -7 + k, 79, 17 - 2 * k, 14 - k * 2, k % 2 == 0 ? steel : dark);
+                s.GraphicComponents.Add(p);
+            }
+    }
+}

@@ -1,0 +1,72 @@
+MODULE PalletPractice
+    ! IRB1200-5/0.9 Type B, offline vacuum palletizing training only. Units: mm, kg.
+    PERS tooldata tVac:=[TRUE,[[0,0,@TCPZ@],[1,0,0,0]],[0.55,[0,0,55],[1,0,0,0],0,0,0]];
+    PERS wobjdata wobjSrc:=[FALSE,TRUE,"",[[340,-420,120],[1,0,0,0]],[[0,0,0],[1,0,0,0]]];
+    PERS wobjdata wobjDst:=[FALSE,TRUE,"",[[340,160,120],[1,0,0,0]],[[0,0,0],[1,0,0,0]]];
+    CONST jointtarget jHome:=[[0,10,12,0,68,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pPickBase:=[[@PICKX@,@PICKY@,40],[0,0,1,0],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pPlaceBase:=[[@PICKX@,@PICKY@,40],[0,0,1,0],[0,-1,0,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST num pitchX:=@PITCHX@;
+    CONST num pitchY:=@PITCHY@;
+    CONST num liftZ:=@LIFT@;
+    CONST num mapRow{4}:=[@MAPROW@];
+    CONST num mapCol{4}:=[@MAPCOL@];
+    VAR num completed:=0;
+    VAR bool pickFailed:=FALSE;
+
+    PROC InitCell()
+        Reset doVac;
+        Set doResetCell;
+        WaitTime 0.25;
+        Reset doResetCell;
+        WaitDI diVacOff,1\MaxTime:=3;
+        completed:=0;
+        pickFailed:=FALSE;
+    ENDPROC
+
+    PROC main()
+        VAR num i;
+        VAR num r;
+        VAR num c;
+        InitCell;
+        MoveAbsJ jHome,v300,fine,tVac;
+        FOR i FROM 1 TO 4 DO
+            r:=Trunc((i-1)/2);
+            c:=(i-1)-r*2;
+            PickAndPlace r,c,mapRow{i},mapCol{i};
+            IF pickFailed THEN
+                TPWrite "No part at source";
+                MoveAbsJ jHome,v300,fine,tVac;
+                RETURN;
+            ENDIF
+            completed:=completed+1;
+        ENDFOR
+        MoveAbsJ jHome,v300,fine,tVac;
+        TPWrite "All 4 blocks placed";
+    ENDPROC
+
+    PROC PickAndPlace(num srcRow,num srcCol,num dstRow,num dstCol)
+        VAR robtarget pPick;
+        VAR robtarget pPlace;
+        pickFailed:=FALSE;
+        pPick:=Offs(pPickBase,srcCol*pitchX,srcRow*pitchY,@MISS@);
+        pPlace:=Offs(pPlaceBase,dstCol*pitchX,dstRow*pitchY,0);
+        MoveJ Offs(pPick,0,0,liftZ),v400,fine,tVac\WObj:=wobjSrc;
+        MoveL pPick,v100,fine,tVac\WObj:=wobjSrc;
+        Set doVac;
+        WaitDI diVacOK,1\MaxTime:=2\TimeFlag:=pickFailed;
+        IF pickFailed THEN
+            Reset doVac;
+            WaitDI diVacOff,1\MaxTime:=2;
+            MoveL Offs(pPick,0,0,liftZ),v100,fine,tVac\WObj:=wobjSrc;
+            TPWrite "Pickup timeout";
+            RETURN;
+        ENDIF
+        MoveL Offs(pPick,0,0,liftZ),v200,fine,tVac\WObj:=wobjSrc;
+        MoveJ Offs(pPlace,0,0,liftZ),v400,fine,tVac\WObj:=wobjDst;
+        MoveL pPlace,v100,fine,tVac\WObj:=wobjDst;
+        Reset doVac;
+        WaitDI diVacOff,1\MaxTime:=2;
+        MoveL Offs(pPlace,0,0,liftZ),v200,fine,tVac\WObj:=wobjDst;
+    ENDPROC
+ENDMODULE

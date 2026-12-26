@@ -1,0 +1,36 @@
+MODULE PalletPractice
+    ! IRB1200-5/0.9 Type B, offline vacuum palletizing training only. Units: mm, kg.
+    PERS tooldata tVac:=[TRUE,[[0,0,@TCPZ@],[1,0,0,0]],[0.55,[0,0,55],[1,0,0,0],0,0,0]];
+    PERS wobjdata wobjSrc:=[FALSE,TRUE,"",[[340,-420,120],[1,0,0,0]],[[0,0,0],[1,0,0,0]]];
+    PERS wobjdata wobjDst:=[FALSE,TRUE,"",[[340,160,120],[1,0,0,0]],[[0,0,0],[1,0,0,0]]];
+    CONST jointtarget jHome:=[[0,10,12,0,68,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pPickBase:=[[@PICKX@,@PICKY@,40],[0,0,1,0],[-1,0,-1,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST robtarget pPlaceBase:=[[@PICKX@,@PICKY@,40],[0,0,1,0],[0,-1,0,0],[9E9,9E9,9E9,9E9,9E9,9E9]];
+    CONST num pitchX:=@PITCHX@;
+    CONST num pitchY:=@PITCHY@;
+    CONST num liftZ:=@LIFT@;
+    VAR num completed:=0;
+
+    PROC InitCell()
+        Reset doVac;
+        Set doResetCell;
+        WaitTime 0.25;
+        Reset doResetCell;
+        WaitDI diVacOff,1\MaxTime:=3;
+        completed:=0;
+    ENDPROC
+
+    PROC main()
+        InitCell;
+        TPWrite "Ready: edit StudentTask";
+        StudentTask;
+    ENDPROC
+
+    PROC StudentTask()
+        ! 1. Move above pPickBase (wobjSrc) with tVac and Offs(...,0,0,liftZ).
+        ! 2. MoveL down to pPickBase (fine), Set doVac, wait for diVacOK with MaxTime.
+        ! 3. MoveL up, move above pPlaceBase (wobjDst), MoveL down (fine), Reset doVac, wait diVacOff.
+        ! 4. MoveL up and increment completed.
+        ! 5. Use nested FOR loops or index mapping with pitchX and pitchY for all 4 blocks.
+    ENDPROC
+ENDMODULE

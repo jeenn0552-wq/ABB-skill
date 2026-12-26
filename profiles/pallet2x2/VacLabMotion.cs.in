@@ -1,0 +1,207 @@
+using System;
+using ABB.Robotics.RobotStudio.Stations;
+using ABB.Robotics.Math;
+
+namespace PalletVacTraining
+{
+    public class Logic : SmartComponentCodeBehind
+    {
+        sealed class Cell
+        {
+            public GraphicComponent[] blocks = new GraphicComponent[4];
+            public GraphicComponent ring;
+            public int held = -1;
+            public double vac;
+            public bool reset, latched;
+            public Matrix4 offset;
+        }
+
+        const double SrcOX = 0.340, SrcOY = -0.420;
+        const double DstOX = 0.340, DstOY = 0.160;
+        const double PadX = @PADX@ / 1000.0;
+        const double PadY = @PADY@ / 1000.0;
+        const double PitchX = @PITCHX@ / 1000.0;
+        const double PitchY = @PITCHY@ / 1000.0;
+        const double TcpZ = @TCPZ@ / 1000.0;
+        const double BlockTopZ = 0.160;
+
+        static readonly double[,] SrcXY =
+        {
+            { SrcOX + PadX, SrcOY + PadY },
+            { SrcOX + PadX + PitchX, SrcOY + PadY },
+            { SrcOX + PadX, SrcOY + PadY + PitchY },
+            { SrcOX + PadX + PitchX, SrcOY + PadY + PitchY }
+        };
+
+        static readonly double[,] DstXY =
+        {
+            { DstOX + PadX, DstOY + PadY },
+            { DstOX + PadX + PitchX, DstOY + PadY },
+            { DstOX + PadX, DstOY + PadY + PitchY },
+            { DstOX + PadX + PitchX, DstOY + PadY + PitchY }
+        };
+
+        static Matrix4 M(double x, double y, double z)
+        {
+            return new Matrix4(new Vector3(x, y, z));
+        }
+
+        static bool Is(SmartComponent c, string n)
+        {
+            return Convert.ToInt32(c.IOSignals[n].Value) != 0;
+        }
+
+        static void Set(SmartComponent c, string n, bool b)
+        {
+            if (Is(c, n) != b)
+                c.IOSignals[n].Value = b ? 1 : 0;
+        }
+
+        static void UpdateRing(Cell f)
+        {
+            if (f.ring != null)
+                f.ring.Transform.Matrix = M(0, 0, -0.005 * f.vac);
+        }
+
+        static Cell Init(SmartComponent c)
+        {
+            var s = (Station)c.ContainingProject;
+            var f = new Cell();
+            f.ring = c.GraphicComponents["Vac_Ring"];
+            for (int i = 0; i < 4; i++)
+            {
+                f.blocks[i] = s.GraphicComponents["Block_" + (i + 1)];
+                f.blocks[i].Transform.Matrix = M(SrcXY[i, 0], SrcXY[i, 1], BlockTopZ);
+            }
+            UpdateRing(f);
+            Set(c, "diVacOn", false);
+            Set(c, "diVacOff", true);
+            Set(c, "diVacOK", false);
+            Set(c, "diAllPlaced", false);
+            c.StateCache["cell"] = f;
+            return f;
+        }
+
+        static bool SlotOccupied(Cell f, int ignoreBlock, double tx, double ty)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (i == ignoreBlock) continue;
+                var p = f.blocks[i].Transform.GlobalMatrix.Translation;
+                double dx = p.x - tx, dy = p.y - ty;
+                if (dx * dx + dy * dy < 0.025 * 0.025 && Math.Abs(p.z - BlockTopZ) < 0.020)
+                    return true;
+            }
+            return false;
+        }
+
+        static bool CheckAllPlaced(Cell f)
+        {
+            if (f.held >= 0) return false;
+            bool[] used = new bool[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var p = f.blocks[i].Transform.GlobalMatrix.Translation;
+                bool matched = false;
+                for (int s = 0; s < 4; s++)
+                {
+                    if (used[s]) continue;
+                    double dx = p.x - DstXY[s, 0];
+                    double dy = p.y - DstXY[s, 1];
+                    if (Math.Sqrt(dx * dx + dy * dy) < 0.010 && Math.Abs(p.z - BlockTopZ) < 0.008)
+                    {
+                        used[s] = true;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) return false;
+            }
+            return true;
+        }
+
+        public override void OnInitialize(SmartComponent c)
+        {
+            c.StateCache["init"] = true;
+        }
+
+        public override SimulationActorState QuerySimulationState(SmartComponent c)
+        {
+            return SimulationActorState.Passive;
+        }
+
+        public override void OnSimulationStart(SmartComponent c)
+        {
+            Init(c);
+        }
+
+        public override void OnSimulationStep(SmartComponent c, double now, double last)
+        {
+            // RobotStudio 6.08 passes simulation timestamps in milliseconds.
+            double dt = (now - last) / 1000.0;
+            if (dt <= 0)
+                return;
+
+            var f = c.StateCache.ContainsKey("cell") ? (Cell)c.StateCache["cell"] : Init(c);
+            bool reset = Is(c, "doResetCell");
+            if (reset && !f.reset)
+                f = Init(c);
+            f.reset = reset;
+            if (reset)
+                return;
+
+            bool cmd = Is(c, "doVac");
+            double oldVac = f.vac;
+            f.vac = Math.Min(1.0, Math.Max(0.0, oldVac + (cmd ? 1.0 : -1.0) * dt * 7.0));
+            if (oldVac != f.vac)
+                UpdateRing(f);
+
+            var tcp = c.Transform.GlobalMatrix * M(0, 0, TcpZ);
+            if (!f.latched && f.vac >= 1.0)
+            {
+                f.latched = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    var w = f.blocks[i].Transform.GlobalMatrix;
+                    if (tcp.Translation.Distance(w.Translation) < 0.004 && tcp.z.z < -0.995)
+                    {
+                        f.held = i;
+                        var inv = tcp;
+                        inv.InvertRigid();
+                        f.offset = inv * w;
+                        break;
+                    }
+                }
+            }
+
+            if (f.held >= 0)
+                f.blocks[f.held].Transform.GlobalMatrix = tcp * f.offset;
+
+            if (f.latched && f.vac <= 0.0)
+            {
+                f.latched = false;
+                if (f.held >= 0)
+                {
+                    int idx = f.held;
+                    var p = f.blocks[idx].Transform.GlobalMatrix.Translation;
+                    for (int s = 0; s < 4; s++)
+                    {
+                        double dx = p.x - DstXY[s, 0];
+                        double dy = p.y - DstXY[s, 1];
+                        if (Math.Sqrt(dx * dx + dy * dy) < 0.008 && Math.Abs(p.z - BlockTopZ) < 0.008 && !SlotOccupied(f, idx, DstXY[s, 0], DstXY[s, 1]))
+                        {
+                            f.blocks[idx].Transform.Matrix = M(DstXY[s, 0], DstXY[s, 1], BlockTopZ);
+                            break;
+                        }
+                    }
+                }
+                f.held = -1;
+            }
+
+            Set(c, "diVacOn", f.vac >= 1.0);
+            Set(c, "diVacOff", f.vac <= 0.0);
+            Set(c, "diVacOK", f.held >= 0);
+            Set(c, "diAllPlaced", CheckAllPlaced(f));
+        }
+    }
+}
