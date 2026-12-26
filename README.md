@@ -46,7 +46,7 @@
 ├── tests/
 │   ├── monitor608.ps1        # 弹窗监控离线单元测试（屏幕外模拟窗口）
 │   └── rim3_original.mod.in  # 旧版轮毂 Demo 兼容测试模板
-└── LICENSE                   # GNU AGPLv3
+└── LICENSE                   # MIT License
 ```
 
 ## 运行环境要求
@@ -136,4 +136,4 @@ python -B .\scripts\regression.py
 
 ## 许可证
 
-本项目采用 [GNU Affero General Public License v3.0 (AGPLv3)](LICENSE) 开源。
+本项目采用 [MIT License](LICENSE) 开源。
